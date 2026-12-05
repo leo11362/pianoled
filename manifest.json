@@ -3,7 +3,7 @@
   "short_name": "PianoLED",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#0c0e18",
-  "theme_color": "#0c0e18",
+  "background_color": "#F8F9FA",
+  "theme_color": "#2563EB",
   "icons": []
 }
