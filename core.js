@@ -1,0 +1,477 @@
+/*
+ * PianoLED Studio (web) — socle : outils, thème, progression, son, LEDs (Bluetooth / USB), entrées
+ * (piano MIDI, micro, clavier de l'ordinateur, touches à l'écran) et navigation.
+ */
+"use strict";
+
+// ================================================================ outils
+const LEFT = 1, RIGHT = 2;
+const HINT = 0xa0, HINT_CLEAR = 0xa1, NOTE_ON = 0x90, NOTE_OFF = 0x80, PING = 0xff;
+const NOTE_FR = ["Do", "Do", "Ré", "Ré", "Mi", "Fa", "Fa", "Sol", "Sol", "La", "La", "Si"];
+const BLACK = new Set([1, 3, 6, 8, 10]);
+const HAND_LABEL = { R: "Main droite", L: "Main gauche", RL: "Deux mains" };
+const MODE_LABEL = { wait: "Attente", rhythm: "En rythme", listen: "Écoute" };
+const $ = (sel, root = document) => root.querySelector(sel);
+const nameFr = (n) => NOTE_FR[n % 12] + (BLACK.has(n % 12) ? "#" : "");
+const octave = (n) => Math.floor(n / 12) - 1;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const fmtTime = (s) => { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const starsFor = (acc) => (acc >= 0.95 ? 3 : acc >= 0.8 ? 2 : acc >= 0.6 ? 1 : 0);
+
+function stepsFor(hands, slow = 0.7) {
+  if (hands === "RL") {
+    return [{ hands: "R", tempo: slow, mode: "wait", label: "Main droite" },
+            { hands: "L", tempo: slow, mode: "wait", label: "Main gauche" },
+            { hands: "RL", tempo: slow, mode: "wait", label: "Deux mains" },
+            { hands: "RL", tempo: 1.0, mode: "rhythm", label: "En rythme" }];
+  }
+  return [{ hands, tempo: 0.8, mode: "wait", label: "Apprendre les notes" },
+          { hands, tempo: 1.0, mode: "rhythm", label: "En rythme" }];
+}
+
+function songHands(song) {
+  const h = new Set(song.notes.map((n) => n[3]));
+  return h.size > 1 ? "RL" : h.has(RIGHT) ? "R" : "L";
+}
+const songDuration = (song) => song.notes.reduce((m, n) => Math.max(m, n[0] + n[1]), 0);
+
+let toastTimer = 0;
+function toast(msg, ms = 3500) {
+  let el = $(".toast");
+  if (!el) { el = document.createElement("div"); el.className = "toast"; document.body.appendChild(el); }
+  el.textContent = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.remove(), ms);
+}
+
+// ================================================================ progression (localStorage)
+const DEFAULT_SETTINGS = {
+  goal_min: 10, red_s: 1.5, orange_s: 0.75, led_help_quiz: true, view_staff: true,
+  theme: "auto", input: "auto", sound: true, accomp: true, octave_ok: true, mic_gain: 1,
+};
+const Progress = {
+  key: "pianoled.progress.v1",
+  data: null,
+  load() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(this.key) || "{}"); } catch (e) { /* données abîmées */ }
+    this.data = { steps: {}, songs: {}, quiz: {}, days: {}, files: {}, ...saved };
+    this.data.settings = { ...DEFAULT_SETTINGS, ...(saved.settings || {}) };
+  },
+  save() { try { localStorage.setItem(this.key, JSON.stringify(this.data)); } catch (e) { toast("Sauvegarde impossible (mémoire pleine ?)"); } },
+  get settings() { return this.data.settings; },
+  set(k, v) { this.data.settings[k] = v; this.save(); },
+  stepStars(lesson, i) { return this.data.steps[`${lesson.key}:${i}`] || 0; },
+  recordStep(lesson, i, s) { const k = `${lesson.key}:${i}`; this.data.steps[k] = Math.max(s, this.data.steps[k] || 0); this.save(); },
+  lessonDone(lesson) { return lesson.steps.every((_, i) => this.stepStars(lesson, i) > 0); },
+  lessonStars(lesson) { return this.lessonDone(lesson) ? this.stepStars(lesson, lesson.steps.length - 1) : 0; },
+  nextStep(lesson) { const i = lesson.steps.findIndex((_, k) => !this.stepStars(lesson, k)); return i < 0 ? lesson.steps.length - 1 : i; },
+  unlocked(index) { return index === 0 || this.lessonDone(ALL_LESSONS[index - 1]); },
+  songStars(k) { return this.data.songs[k] || 0; },
+  recordSong(k, s) { this.data.songs[k] = Math.max(s, this.data.songs[k] || 0); this.save(); },
+  quizStars(k) { return this.data.quiz[k] || 0; },
+  recordQuiz(k, s) { this.data.quiz[k] = Math.max(s, this.data.quiz[k] || 0); this.save(); },
+  today() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; },
+  dayKey(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; },
+  addTime(sec) { const t = this.today(); this.data.days[t] = (this.data.days[t] || 0) + sec; },
+  todayMinutes() { return (this.data.days[this.today()] || 0) / 60; },
+  streak() {
+    const d = new Date();
+    if ((this.data.days[this.dayKey(d)] || 0) < 60) d.setDate(d.getDate() - 1);
+    let n = 0;
+    while ((this.data.days[this.dayKey(d)] || 0) >= 60) { n++; d.setDate(d.getDate() - 1); }
+    return n;
+  },
+  week() {
+    const out = [];
+    for (let k = 6; k >= 0; k--) { const d = new Date(); d.setDate(d.getDate() - k); out.push([d, (this.data.days[this.dayKey(d)] || 0) / 60]); }
+    return out;
+  },
+  totalStars() {
+    return ALL_LESSONS.reduce((s, l) => s + this.lessonStars(l), 0) +
+      Object.values(this.data.songs).reduce((a, b) => a + b, 0) + Object.values(this.data.quiz).reduce((a, b) => a + b, 0);
+  },
+};
+setInterval(() => Progress.save(), 30000);
+
+// ================================================================ contenu
+const SONGS = DATA.songs;
+const ALL_LESSONS = DATA.units.flatMap((u) => u.lessons.map((l) => Object.assign(l, { unit: u })));
+function fileSongs() {
+  return Object.values(Progress.data.files || {}).sort((a, b) => a.title.localeCompare(b.title));
+}
+function songByKey(k) { return SONGS[k] || (Progress.data.files || {})[k]; }
+function currentLesson() { return ALL_LESSONS.find((l) => !Progress.lessonDone(l)) || ALL_LESSONS[ALL_LESSONS.length - 1]; }
+function nextLesson(l) { const i = ALL_LESSONS.indexOf(l); return ALL_LESSONS[i + 1] || null; }
+
+// ================================================================ thème
+function applyTheme() {
+  const t = Progress.settings.theme;
+  const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.querySelector('meta[name="theme-color"]').content = dark ? "#0F172A" : "#FFFFFF";
+  window.dispatchEvent(new Event("themechange"));
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
+
+// ================================================================ son (synthé de piano simple)
+const Sound = {
+  ctx: null, master: null, voices: {}, recent: {},
+  ensure() {
+    if (!this.ctx) {
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = 0.5;
+      const comp = this.ctx.createDynamicsCompressor();
+      this.master.connect(comp).connect(this.ctx.destination);
+    }
+    if (this.ctx.state === "suspended") this.ctx.resume();
+    return this.ctx;
+  },
+  on(note, vel = 90) {
+    if (!Progress.settings.sound) return;
+    const ctx = this.ensure();
+    this.off(note, 0.03);
+    const t = ctx.currentTime, f = 440 * Math.pow(2, (note - 69) / 12);
+    const g = ctx.createGain();
+    const peak = 0.12 + (vel / 127) * 0.22;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(peak * 0.35, t + 0.4);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 3.5);
+    const filt = ctx.createBiquadFilter();
+    filt.type = "lowpass";
+    filt.frequency.setValueAtTime(Math.min(12000, f * 9), t);
+    filt.frequency.exponentialRampToValueAtTime(Math.min(8000, f * 3), t + 0.6);
+    const oscs = [["triangle", 1, 1], ["sine", 2, 0.35], ["sine", 3, 0.12]].map(([type, h, a]) => {
+      const o = ctx.createOscillator(), og = ctx.createGain();
+      o.type = type; o.frequency.value = f * h; og.gain.value = a;
+      o.connect(og).connect(filt); o.start(t); o.stop(t + 3.6);
+      return o;
+    });
+    filt.connect(g).connect(this.master);
+    this.voices[note] = { g, oscs };
+    this.recent[note % 12] = performance.now();
+  },
+  off(note, rel = 0.25) {
+    const v = this.voices[note];
+    if (!v || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    v.g.gain.cancelScheduledValues(t);
+    v.g.gain.setValueAtTime(v.g.gain.value, t);
+    v.g.gain.exponentialRampToValueAtTime(0.0008, t + rel);
+    v.oscs.forEach((o) => { try { o.stop(t + rel + 0.05); } catch (e) { /* déjà arrêté */ } });
+    delete this.voices[note];
+  },
+  allOff() { Object.keys(this.voices).forEach((n) => this.off(+n, 0.1)); },
+  // le micro ne doit pas prendre pour une note jouée ce que le haut-parleur vient de jouer
+  playedRecently(note, ms = 900) { return performance.now() - (this.recent[note % 12] || 0) < ms; },
+};
+
+// ================================================================ ruban LED (Bluetooth ou USB)
+const UART = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const UART_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+const UART_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+const Leds = {
+  kind: null, device: null, rx: null, port: null, writer: null, queue: [], busy: false, info: "",
+  get connected() { return this.kind === "ble" ? !!(this.rx && this.device && this.device.gatt.connected) : this.kind === "usb" && !!this.writer; },
+  get label() { return this.connected ? (this.kind === "ble" ? "Bluetooth" : "USB") + (this.info ? ` · ${this.info}` : "") : "Non connecté"; },
+  bleAvailable: () => !!navigator.bluetooth,
+  usbAvailable: () => !!navigator.serial,
+
+  async connectBle() {
+    if (!navigator.bluetooth) { toast(window.isSecureContext ? "Bluetooth web indisponible : Chrome (Android/PC) ou Bluefy (iPhone)." : "Ouvre la page en https://"); return; }
+    try {
+      const device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "PianoLED" }], optionalServices: [UART] });
+      await this.disconnect();
+      this.device = device;
+      device.addEventListener("gattserverdisconnected", () => { if (this.device === device) { this.rx = null; this.kind = null; changed(); toast("LEDs déconnectées"); } });
+      const server = await device.gatt.connect();
+      const svc = await server.getPrimaryService(UART);
+      this.rx = await svc.getCharacteristic(UART_RX);
+      this.kind = "ble";
+      try {
+        const tx = await svc.getCharacteristic(UART_TX);
+        await tx.startNotifications();
+        tx.addEventListener("characteristicvaluechanged", (e) => this.onReply(new TextDecoder().decode(e.target.value)));
+      } catch (e) { /* facultatif */ }
+      this.afterConnect();
+    } catch (e) {
+      if (e.name !== "NotFoundError") toast("Connexion Bluetooth impossible : " + e.message);
+    }
+    changed();
+  },
+
+  async connectUsb() {
+    if (!navigator.serial) { toast("USB indisponible dans ce navigateur (Chrome ou Edge sur ordinateur)."); return; }
+    try {
+      const port = await navigator.serial.requestPort();
+      await this.disconnect();
+      await port.open({ baudRate: 921600 });
+      this.port = port;
+      this.writer = port.writable.getWriter();
+      this.kind = "usb";
+      this.readLoop(port);
+      await new Promise((r) => setTimeout(r, 1500));     // l'ESP32 redémarre à l'ouverture du port
+      this.afterConnect();
+    } catch (e) {
+      if (e.name !== "NotFoundError") toast("Connexion USB impossible : " + e.message + " (port déjà utilisé par l'appli PC ?)");
+    }
+    changed();
+  },
+
+  async readLoop(port) {
+    let buf = "";
+    try {
+      const reader = port.readable.getReader();
+      this.reader = reader;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += new TextDecoder().decode(value);
+        if (buf.includes("\n")) { this.onReply(buf); buf = ""; }
+      }
+    } catch (e) { /* port fermé */ }
+  },
+
+  onReply(txt) {
+    const m = txt.match(/PIANOLED v(\d+) leds=(\d+)/);
+    if (m) { this.info = `v${m[1]}, ${m[2]} LEDs`; changed(); }
+  },
+
+  afterConnect() {
+    this.queue = [];
+    this.send([[PING, 0, 0], [HINT_CLEAR, 0, 0]]);
+    window.dispatchEvent(new Event("ledsconnected"));
+    toast("Ruban LED connecté");
+  },
+
+  async disconnect() {
+    try {
+      if (this.kind === "ble" && this.device && this.device.gatt.connected) this.device.gatt.disconnect();
+      if (this.kind === "usb") {
+        if (this.reader) await this.reader.cancel().catch(() => {});
+        if (this.writer) { this.writer.releaseLock(); }
+        if (this.port) await this.port.close().catch(() => {});
+      }
+    } catch (e) { /* rien */ }
+    this.kind = null; this.rx = null; this.writer = null; this.port = null; this.reader = null; this.info = "";
+    changed();
+  },
+
+  send(packets) {
+    if (!this.connected) return;
+    for (const [c, a, b] of packets) this.queue.push(c, a & 0x7f, b & 0x7f);
+    this.flush();
+  },
+
+  async flush() {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      while (this.queue.length && this.connected) {
+        const chunk = new Uint8Array(this.queue.splice(0, this.kind === "ble" ? 18 : 3000));
+        if (this.kind === "ble") {
+          if (this.rx.writeValueWithoutResponse) await this.rx.writeValueWithoutResponse(chunk);
+          else await this.rx.writeValue(chunk);
+        } else {
+          await this.writer.write(chunk);
+        }
+      }
+    } catch (e) { this.queue = []; }
+    this.busy = false;
+  },
+};
+
+// ================================================================ entrées : piano MIDI, micro, clavier, écran
+const Input = {
+  listeners: new Set(),
+  midiAccess: null, midiName: "", micOn: false,
+  emit(note, vel, on, source) {
+    if (source !== "midi" && source !== "mic") { if (on) Sound.on(note, vel); else Sound.off(note); }
+    if (source !== "mic") Leds.send([[on ? NOTE_ON : NOTE_OFF, note, on ? vel : 0]]);
+    this.listeners.forEach((f) => f(note, vel, on, source));
+  },
+
+  // ---- piano en USB (Web MIDI)
+  async initMidi() {
+    if (!navigator.requestMIDIAccess) return;
+    try {
+      this.midiAccess = await navigator.requestMIDIAccess();
+      this.midiAccess.onstatechange = () => this.bindMidi();
+      this.bindMidi();
+    } catch (e) { /* refusé */ }
+  },
+  bindMidi() {
+    const names = [];
+    this.midiAccess.inputs.forEach((inp) => {
+      names.push(inp.name);
+      inp.onmidimessage = (e) => {
+        const [st, n, v] = e.data, type = st & 0xf0;
+        if (type === 0x90 && v > 0) this.emit(n, v, true, "midi");
+        else if (type === 0x80 || type === 0x90) this.emit(n, 0, false, "midi");
+        else if (type === 0xb0 && (n === 64 || n === 123)) Leds.send([[0xb0, n, v]]);
+      };
+    });
+    this.midiName = names[0] || "";
+    changed();
+  },
+  get midiConnected() { return !!this.midiName; },
+
+  // ---- micro
+  mic: { ctx: null, stream: null, analyser: null, buf: null, tracker: null, raf: 0, last: null, onset: false, level: 0, heard: null },
+  async startMic() {
+    const m = this.mic;
+    if (this.micOn) return true;
+    try {
+      m.ctx = Sound.ensure();
+      m.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      const src = m.ctx.createMediaStreamSource(m.stream);
+      const gain = m.ctx.createGain();
+      gain.gain.value = Progress.settings.mic_gain;
+      m.analyser = m.ctx.createAnalyser();
+      m.analyser.fftSize = 4096;
+      src.connect(gain).connect(m.analyser);
+      m.gainNode = gain;
+      m.buf = new Float32Array(m.analyser.fftSize);
+      m.tracker = new Pitch.Tracker(m.ctx.sampleRate, { minFreq: 60, maxFreq: 2200 });
+      this.micOn = true;
+      const loop = () => { m.raf = requestAnimationFrame(loop); this.micFrame(); };
+      loop();
+      changed();
+      return true;
+    } catch (e) {
+      toast("Micro refusé : autorise le micro pour que l'appli entende ton piano.");
+      return false;
+    }
+  },
+  stopMic() {
+    const m = this.mic;
+    cancelAnimationFrame(m.raf);
+    if (m.stream) m.stream.getTracks().forEach((t) => t.stop());
+    m.stream = null;
+    if (m.last !== null) this.emit(m.last, 0, false, "mic");
+    m.last = null;
+    this.micOn = false;
+    changed();
+  },
+  micFrame() {
+    const m = this.mic;
+    m.analyser.getFloatTimeDomainData(m.buf);
+    const r = m.tracker.process(m.buf, performance.now());
+    m.level = r.rms;
+    if (r.onset) m.onset = true;
+    if (r.note === null) {
+      m.heard = null;
+      if (r.rms < m.tracker.gate && m.last !== null) { this.emit(m.last, 0, false, "mic"); m.last = null; }
+      return;
+    }
+    if (!r.stable) return;
+    m.heard = r.note;
+    // une note « jouée » = nouvelle hauteur, ou même hauteur avec une nouvelle attaque
+    if (r.note !== m.last || m.onset) {
+      if (Sound.playedRecently(r.note) && !m.onset) return;      // c'est le haut-parleur, pas le piano
+      if (m.last !== null) this.emit(m.last, 0, false, "mic");
+      m.last = r.note;
+      m.onset = false;
+      this.emit(r.note, 90, true, "mic");
+    }
+  },
+  setMicGain(v) { if (this.mic.gainNode) this.mic.gainNode.gain.value = v; },
+
+  // ---- clavier de l'ordinateur (AZERTY) : q = Do4
+  KEYMAP: { q: 0, z: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 10, j: 11, k: 12, o: 13, l: 14, p: 15, m: 16, "ù": 17,
+            w: -12, x: -10, c: -8, v: -7, b: -5, n: -3, ",": -1 },
+  pcKeys: {},
+};
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, textarea, select") || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k in Input.KEYMAP && !e.repeat && !Input.pcKeys[e.code]) {
+    const n = 60 + Input.KEYMAP[k];
+    Input.pcKeys[e.code] = n;
+    Input.emit(n, 100, true, "pc");
+    e.preventDefault();
+    return;
+  }
+  if (Router.overlay && Router.overlay.onKey && Router.overlay.onKey(e)) { e.preventDefault(); return; }
+  if (e.key === "Escape") Router.back();
+});
+document.addEventListener("keyup", (e) => {
+  const n = Input.pcKeys[e.code];
+  if (n !== undefined) { delete Input.pcKeys[e.code]; Input.emit(n, 0, false, "pc"); }
+});
+
+// ================================================================ navigation
+let changedTimer = 0;
+function changed() {             // état matériel modifié : rafraîchir l'écran
+  cancelAnimationFrame(changedTimer);
+  changedTimer = requestAnimationFrame(() => Router.refresh());
+}
+
+const Router = {
+  screen: "home", overlay: null,
+  go(name) {
+    this.closeOverlay();
+    this.closeModal();
+    this.screen = name;
+    location.hash = name;
+    this.refresh();
+    $("#content").scrollTop = 0;
+    window.scrollTo(0, 0);
+  },
+  refresh() {
+    if (this.overlay) { if (this.overlay.refresh) this.overlay.refresh(); return; }
+    document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === this.screen));
+    renderSidebarStatus();
+    const keep = $("#content").scrollTop;
+    Screens[this.screen]($("#content"));
+    $("#content").scrollTop = keep;
+  },
+  open(overlay) {
+    this.closeModal();
+    this.closeOverlay();
+    this.overlay = overlay;
+    document.body.classList.add("in-overlay");
+    $("#overlay").innerHTML = "";
+    $("#overlay").classList.remove("hidden");
+    overlay.mount($("#overlay"));
+  },
+  closeOverlay() {
+    if (!this.overlay) return;
+    const o = this.overlay;
+    this.overlay = null;
+    if (o.leave) o.leave();
+    $("#overlay").classList.add("hidden");
+    $("#overlay").innerHTML = "";
+    document.body.classList.remove("in-overlay");
+    Progress.save();
+    this.refresh();
+  },
+  modal(html, setup) {
+    const bg = $("#modal");
+    bg.innerHTML = `<div class="modal-card"><button class="icon-btn close" data-close aria-label="Fermer">✕</button>${html}</div>`;
+    bg.classList.remove("hidden");
+    bg.onclick = (e) => { if (e.target === bg || e.target.closest("[data-close]")) this.closeModal(); };
+    if (setup) setup(bg.firstElementChild);
+  },
+  closeModal() { $("#modal").classList.add("hidden"); $("#modal").innerHTML = ""; },
+  back() {
+    if (!$("#modal").classList.contains("hidden")) this.closeModal();
+    else if (this.overlay) this.closeOverlay();
+  },
+};
+
+function renderSidebarStatus() {
+  const streak = Progress.streak();
+  const leds = Leds.connected;
+  const html = `
+    <div class="st-row"><span class="flame ${streak ? "on" : ""}">🔥</span><b class="num">${streak}</b>&nbsp;jour${streak > 1 ? "s" : ""}</div>
+    <div class="st-row small"><i class="dot ${leds ? "ok" : ""}"></i>${leds ? "LEDs connectées" : "LEDs non connectées"}</div>
+    <div class="st-row small faint"><i class="dot ${Input.midiConnected || Input.micOn ? "ok" : ""}"></i>${Input.midiConnected ? "Piano MIDI" : Input.micOn ? "Micro actif" : "Micro / piano au besoin"}</div>`;
+  const box = $("#side-status");
+  if (box) box.innerHTML = html;
+}

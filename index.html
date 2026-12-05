@@ -1,233 +1,52 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="fr" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#F8F9FA" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0F172A" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#FFFFFF">
+<title>PianoLED Studio</title>
+<link rel="manifest" href="manifest.json">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-<title>PianoLED — Téléphone</title>
-<link rel="manifest" href="manifest.json">
-<style>
-  :root {
-    --bg: #F8F9FA; --side: #FFFFFF; --card: #FFFFFF; --card2: #F3F4F6; --border: #E5E7EB;
-    --text: #111827; --muted: #6B7280; --faint: #9CA3AF;
-    --accent: #2563EB; --accent-edge: #1D4ED8; --accent2: #3B82F6; --soft: #DBEAFE;
-    --green: #10B981; --orange: #F97316; --red: #EF4444; --gold: #F59E0B;
-    --right: #3B82F6; --left: #8B5CF6;
-    --key-w: #FFFFFF; --key-b: #18181B; --key-shadow: #D1D5DB;
-    --title: "Plus Jakarta Sans", "Poppins", "Segoe UI", system-ui, sans-serif;
-    --body: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
-    --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0F172A; --side: #111827; --card: #1E293B; --card2: #273449; --border: #334155;
-      --text: #F1F5F9; --muted: #94A3B8; --faint: #64748B; --soft: #1E3A8A;
-      --key-shadow: #94A3B8;
-    }
-  }
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--body); font-size: 15px; }
-  body { min-height: 100dvh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
-  button { font: inherit; color: inherit; border: 0; cursor: pointer; }
-  .hidden { display: none !important; }
-  h1, h2, h3, .brand b, .tname, .stars { font-family: var(--title); }
-  .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-
-  /* boutons tactiles : rebord de 4 px qui s'enfonce au clic */
-  .btn3d { border-radius: 12px; border-bottom: 4px solid var(--edge, var(--border));
-    transition: transform .06s, border-bottom-width .06s; }
-  .btn3d:active { transform: translateY(2px); border-bottom-width: 0; margin-bottom: 4px; }
-
-  header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px;
-    padding: 14px 16px; background: var(--side); border-bottom: 1px solid var(--border); }
-  .logo { width: 38px; height: 38px; border-radius: 12px; background: var(--accent); color: #fff;
-    display: grid; place-items: center; font-weight: 800; }
-  .brand b { display: block; font-size: 18px; font-weight: 700; }
-  .brand span { font-size: 12px; color: var(--accent); font-weight: 600; }
-  .bt { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 9px 14px;
-    background: var(--accent); --edge: var(--accent-edge); color: #fff; font-weight: 600; font-size: 13px; }
-  .bt.on { background: var(--card); color: var(--text); --edge: var(--border); border: 1px solid var(--border);
-    border-bottom-width: 4px; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: rgba(255,255,255,.6); }
-  .bt.on .dot, .round.on .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
-
-  main { padding: 18px 16px 40px; max-width: 720px; margin: 0 auto; }
-  h1 { font-size: 26px; font-weight: 700; margin: 4px 0 6px; }
-  .sub { color: var(--muted); font-size: 15px; line-height: 1.45; margin: 0 0 18px; }
-  h2 { font-size: 19px; font-weight: 600; margin: 26px 0 10px; }
-  .notice { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 12px 14px;
-    color: var(--muted); font-size: 14px; line-height: 1.45; }
-  .notice b { color: var(--text); }
-  .list { display: grid; gap: 10px; }
-  .song { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; padding: 14px;
-    border-radius: 16px; background: var(--card); border: 1px solid var(--border); border-bottom-width: 4px;
-    transition: transform .06s; }
-  .song:active { transform: translateY(2px); border-bottom-width: 1px; margin-bottom: 3px; background: var(--card2); }
-  .ico { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center;
-    background: var(--soft); color: var(--accent); font-size: 22px; }
-  .song.ex .ico { background: color-mix(in srgb, var(--left) 16%, transparent); color: var(--left); }
-  .song b { display: block; font-family: var(--title); font-size: 18px; font-weight: 600; }
-  .song small { color: var(--muted); font-size: 13px; font-weight: 500; }
-  .lvl { margin-left: auto; display: flex; gap: 4px; }
-  .lvl i { width: 7px; height: 7px; border-radius: 9999px; background: var(--border); }
-  .lvl i.on { background: var(--accent); }
-  .file { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px;
-    border-radius: 16px; border: 2px dashed var(--border); color: var(--muted); font-weight: 600; }
-
-  /* feuille de choix */
-  .sheet-bg { position: fixed; inset: 0; background: rgba(17,24,39,.45); z-index: 20; display: flex;
-    align-items: flex-end; justify-content: center; }
-  .sheet { width: 100%; max-width: 560px; background: var(--card); border-radius: 24px 24px 0 0;
-    padding: 22px 18px calc(22px + env(safe-area-inset-bottom)); border: 1px solid var(--border); }
-  .sheet h3 { margin: 0 0 4px; font-size: 24px; font-weight: 700; }
-  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 16px 0; }
-  .seg button { padding: 12px 6px; border-radius: 12px; background: var(--card); border: 1px solid var(--border);
-    border-bottom-width: 4px; font-weight: 600; font-size: 13px; }
-  .seg button.on { background: var(--accent); border-color: var(--accent-edge); color: #fff; }
-  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 2px;
-    font-size: 14px; color: var(--muted); }
-  .switch { width: 50px; height: 30px; border-radius: 9999px; background: var(--border); position: relative; flex: none; }
-  .switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 22px; height: 22px;
-    border-radius: 50%; background: #fff; transition: .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
-  .switch.on { background: var(--green); }
-  .switch.on::after { left: 24px; }
-  .big { width: 100%; padding: 15px; background: var(--accent); --edge: var(--accent-edge); color: #fff;
-    font-weight: 700; font-size: 16px; margin-top: 8px; }
-  .ghost { background: transparent; color: var(--muted); border-bottom-color: transparent; }
-
-  /* lecteur */
-  #play { display: flex; flex-direction: column; min-height: 100dvh; }
-  .ptop { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--side);
-    border-bottom: 1px solid var(--border); }
-  .round { width: 40px; height: 40px; border-radius: 12px; background: var(--card); border: 1px solid var(--border);
-    display: grid; place-items: center; font-size: 18px; flex: none; }
-  .round .dot { background: var(--faint); }
-  .ptitle { flex: 1; min-width: 0; }
-  .ptitle b { display: block; font-family: var(--title); font-size: 18px; font-weight: 600;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ptitle small { color: var(--muted); font-size: 13px; font-weight: 500; }
-  .bar { height: 6px; background: var(--border); }
-  .bar > div { height: 100%; width: 0; background: var(--accent); border-radius: 0 9999px 9999px 0; transition: width .2s; }
-
-  .stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    padding: 16px; gap: 14px; }
-  .target { width: min(300px, 76vw); aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center;
-    text-align: center; background: var(--card); border: 4px solid var(--green);
-    box-shadow: 0 0 0 10px color-mix(in srgb, var(--green) 14%, transparent);
-    transition: transform .12s, border-color .12s, box-shadow .12s; }
-  .target.hit { transform: scale(1.06); border-color: var(--accent2);
-    box-shadow: 0 0 0 14px color-mix(in srgb, var(--accent2) 22%, transparent); }
-  .target.miss { border-color: var(--red); box-shadow: 0 0 0 10px color-mix(in srgb, var(--red) 18%, transparent); }
-  .tname { font-size: clamp(56px, 18vw, 88px); font-weight: 800; line-height: 1; }
-  .toct { color: var(--muted); font-size: 15px; margin-top: 6px; }
-  .thand { font-size: 12px; font-weight: 600; margin-top: 10px; letter-spacing: .06em; }
-  .next { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; min-height: 34px; }
-  .chip { padding: 5px 12px; border-radius: 9999px; background: var(--card); border: 1px solid var(--border);
-    font-weight: 600; font-size: 13px; }
-  .chip.o { border-color: var(--orange); color: var(--orange); }
-  .chip.r { border-color: color-mix(in srgb, var(--red) 60%, transparent); color: var(--red); }
-
-  .kb { position: relative; width: 100%; height: 92px; margin-top: 4px; }
-  .kb div { position: absolute; top: 0; border-radius: 0 0 6px 6px; }
-  .kb .w { height: 100%; background: var(--key-w); border: 1px solid var(--border);
-    box-shadow: inset 0 -6px 0 var(--key-shadow); }
-  .kb .b { height: 60%; background: var(--key-b); z-index: 2; box-shadow: inset 0 -4px 0 #3f3f46; }
-  .kb .p3 { background: var(--green) !important; }
-  .kb .p2 { background: var(--orange) !important; }
-  .kb .p1 { background: var(--red) !important; }
-  .kb .heard { box-shadow: inset 0 -10px 0 var(--accent2) !important; }
-
-  .mic { width: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 16px;
-    padding: 12px 14px; display: flex; align-items: center; gap: 12px; }
-  .meter { flex: 1; height: 8px; border-radius: 9999px; background: var(--border); overflow: hidden; }
-  .meter > div { height: 100%; width: 0; background: var(--green); border-radius: 9999px; }
-  .heard-name { min-width: 76px; text-align: right; font-family: var(--mono); font-weight: 700; }
-  .controls { display: flex; gap: 10px; justify-content: center; padding: 4px 12px 18px; }
-  .controls button { flex: 1; max-width: 140px; padding: 12px 10px; background: var(--card); border: 1px solid var(--border);
-    border-bottom-width: 4px; font-weight: 600; font-size: 14px; }
-
-  .done { text-align: center; }
-  .stars { font-size: 46px; letter-spacing: 8px; color: var(--gold); }
-  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: var(--bg);
-    padding: 12px 18px; border-radius: 12px; z-index: 50; font-size: 14px; max-width: 90vw; font-weight: 500; }
-</style>
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
-
-<!-- ======================= ACCUEIL ======================= -->
-<div id="home">
-  <header>
-    <div class="logo">♪</div>
-    <div class="brand"><b>PianoLED</b><span>Téléphone</span></div>
-    <button class="bt btn3d" id="btBtn"><span class="dot"></span><span id="btLabel">Connecter</span></button>
-  </header>
-  <main>
-    <h1>Choisis une musique</h1>
-    <p class="sub">Le téléphone écoute ton piano avec son micro : dès qu'il entend la bonne note, il passe à la suivante. Les LEDs te montrent la touche.</p>
-    <div class="notice hidden" id="noBt"></div>
-    <div id="lists"></div>
-    <h2>Tes fichiers</h2>
-    <label class="file">＋ Ouvrir un fichier MIDI (.mid)
-      <input type="file" id="midiFile" accept=".mid,.midi,audio/midi" class="hidden">
-    </label>
-  </main>
-</div>
-
-<!-- ======================= CHOIX ======================= -->
-<div class="sheet-bg hidden" id="sheetBg">
-  <div class="sheet">
-    <h3 id="sTitle"></h3>
-    <div class="sub" id="sInfo"></div>
-    <div class="seg" id="handSeg">
-      <button data-h="R">Main droite</button><button data-h="L">Main gauche</button><button data-h="RL">Deux mains</button>
+<div id="app">
+  <aside id="sidebar">
+    <div class="brand">
+      <div class="logo"><svg viewBox="0 0 26 26"><g fill="#fff"><rect x="1" y="5" width="4.6" height="16" rx="1.2"/><rect x="6.3" y="5" width="4.6" height="16" rx="1.2"/><rect x="11.6" y="5" width="4.6" height="16" rx="1.2"/><rect x="16.9" y="5" width="4.6" height="16" rx="1.2"/><rect x="22.2" y="5" width="3.4" height="16" rx="1.2"/></g><g fill="#1D4ED8"><rect x="4.4" y="5" width="3" height="9.5"/><rect x="9.7" y="5" width="3" height="9.5"/><rect x="20.3" y="5" width="3" height="9.5"/></g></svg></div>
+      <div><b>PianoLED</b><span>Studio</span></div>
     </div>
-    <div class="row">Accepter la bonne note dans une autre octave<br>(le micro se trompe parfois d'octave)
-      <div class="switch on" id="octSw"></div></div>
-    <button class="big btn3d" id="startBtn">▶  Commencer</button>
-    <button class="big ghost btn3d" id="cancelBtn">Annuler</button>
-  </div>
+    <nav id="nav"></nav>
+    <div id="side-status" onclick="Router.go('settings')"></div>
+  </aside>
+  <main id="content"></main>
 </div>
+<nav id="tabbar"></nav>
+<div id="overlay" class="hidden"></div>
+<div id="modal" class="hidden"></div>
 
-<!-- ======================= LECTEUR ======================= -->
-<div id="play" class="hidden">
-  <div class="ptop">
-    <button class="round" id="backBtn">←</button>
-    <div class="ptitle"><b id="pTitle"></b><small id="pSub" class="num"></small></div>
-    <button class="round" id="btMini" title="LEDs"><span class="dot"></span></button>
-  </div>
-  <div class="bar"><div id="pBar"></div></div>
-  <div class="stage" id="stage">
-    <div class="target" id="target">
-      <div><div class="tname" id="tName">Do</div><div class="toct" id="tOct"></div><div class="thand" id="tHand"></div></div>
-    </div>
-    <div class="next" id="next"></div>
-    <div class="kb" id="kb"></div>
-    <div class="mic">
-      <span>🎤</span><div class="meter"><div id="meter"></div></div>
-      <span class="heard-name" id="heard">—</span>
-    </div>
-  </div>
-  <div class="stage done hidden" id="doneBox">
-    <div class="stars" id="dStars"></div>
-    <h1 id="dTitle">Bravo !</h1>
-    <p class="sub" id="dSub"></p>
-    <button class="big btn3d" id="againBtn">Rejouer</button>
-    <button class="big ghost btn3d" id="doneBack">Choisir une autre musique</button>
-  </div>
-  <div class="controls" id="controls">
-    <button class="btn3d" id="prevBtn">⏮ Retour</button>
-    <button class="btn3d" id="listenBtn">🔊 Écouter</button>
-    <button class="btn3d" id="skipBtn">Passer ⏭</button>
-  </div>
-</div>
-
-<script src="songs.js"></script>
-<script src="pitch.js"></script>
-<script src="midi.js"></script>
-<script src="app.js"></script>
+<script src="songs.js?v=8"></script>
+<script src="pitch.js?v=8"></script>
+<script src="midi.js?v=8"></script>
+<script src="core.js?v=8"></script>
+<script src="staff.js?v=8"></script>
+<script src="screens.js?v=8"></script>
+<script src="player.js?v=8"></script>
+<script src="quiz.js?v=8"></script>
+<script>
+  Progress.load();
+  buildNav();
+  applyTheme();
+  Input.initMidi();
+  Router.screen = (location.hash.slice(1) in Screens) ? location.hash.slice(1) : "home";
+  Router.refresh();
+  window.addEventListener("themechange", () => Router.refresh());
+  window.addEventListener("hashchange", () => {
+    const h = location.hash.slice(1);
+    if (h in Screens && h !== Router.screen) Router.go(h);
+  });
+</script>
 </body>
 </html>
