@@ -48,14 +48,30 @@ function ring(frac, color) {
 // ---------------------------------------------------------------- lancement
 function openLesson(lesson, step) {
   if (step === undefined) step = Progress.nextStep(lesson);
-  Router.open(new Player(songByKey(lesson.song), lesson.steps, step, { lesson }));
+  const ex = lesson.exercises[step];
+  if (ex.type === "play") Router.open(new Player(ex.song, [ex], 0, { lesson, exIndex: step }));
+  else if (ex.type === "rhythm") Router.open(new Rhythm(ex, lesson, step));
+  else Router.open(new Quiz({ exercise: ex, lesson, index: step }));
 }
 function playSong(song, guided) {
   if (!song || !song.notes || !song.notes.length) { toast("Ce morceau ne contient aucune note jouable."); return; }
   const steps = stepsFor(songHands(song));
   Router.open(new Player(song, steps, guided ? 0 : steps.length - 1, { free: !guided }));
 }
-function openQuiz(level) { Router.open(new Quiz(level)); }
+function openQuiz(level) { Router.open(new Quiz({ level })); }
+const NOTE_NAMES = ["Do", "Do#", "Ré", "Ré#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"];
+const fmtNote = (n) => `${NOTE_NAMES[n % 12]}${octave(n)}`;
+function openReview() {
+  const weak = Progress.weakNotes();
+  const pool = new Set();
+  for (const n of weak) for (let d = -2; d <= 2; d++) if (!BLACK.has((n + d) % 12) && n + d >= 36 && n + d <= 84) pool.add(n + d);
+  Router.open(new Quiz({ level: { key: "review", title: "Révisions", desc: "Tes notes difficiles et leurs voisines", pool: [...pool].sort((a, b) => a - b) } }));
+}
+function exDetail(ex) {
+  if (ex.type === "play") return `${exTypeLabel(ex)} · ${HAND_LABEL[ex.hands]} · tempo ${Math.round(ex.tempo * 100)} %`;
+  if (ex.type === "rhythm") return `Rythme · ${ex.bpm} à la noire`;
+  return `${TYPE_LABEL[ex.type]} · ${ex.questions || 10} questions`;
+}
 
 // ---------------------------------------------------------------- fenêtres (modales)
 function lessonModal(lesson) {
@@ -67,7 +83,7 @@ function lessonModal(lesson) {
     const bg = stars ? u.color : open ? "var(--accent)" : "var(--border)";
     return `<button class="step-row ${open ? "open" : "locked"}" ${open ? `data-step="${i}"` : "disabled"}>
       <span class="step-num" style="background:${bg}">${num}</span>
-      <span class="grow"><b>${esc(s.label)}</b><span class="small muted">${MODE_LABEL[s.mode]} · tempo ${Math.round(s.tempo * 100)} %</span></span>
+      <span class="grow"><b>${esc(s.label)}</b><span class="small muted">${esc(exDetail(s))}</span></span>
       ${starsHtml(stars)}</button>`;
   }).join("");
   const nxt = Progress.nextStep(lesson);
@@ -119,7 +135,7 @@ Screens.home = (root) => {
   const steps = lesson.steps.length, done = lesson.steps.filter((_, i) => Progress.stepStars(lesson, i)).length;
   const week = Progress.week();
   const mx = Math.max(goal, ...week.map((w) => w[1]));
-  const recos = Object.values(SONGS).filter((s) => DATA.library.includes(s.key))
+  const recos = LIBRARY.map((k) => SONGS[k])
     .sort((a, b) => (Progress.songStars(a.key) === 3) - (Progress.songStars(b.key) === 3) || a.level - b.level).slice(0, 3);
   const leds = Leds.connected;
   root.innerHTML = `<div class="page">
@@ -129,7 +145,7 @@ Screens.home = (root) => {
       <div class="card stat"><span class="ico flame ${streak ? "on" : ""}">🔥</span><div><div class="big">${streak}</div><span class="small muted">${streak === 1 ? "jour de suite" : "jours de suite"}</span></div></div>
       <div class="card stat">${ring(mins / goal, mins >= goal ? "var(--green)" : "var(--accent)")}<div><div style="font-size:19px;font-weight:700"><span class="num">${Math.floor(mins)}</span> / ${goal} min</div>
         <span class="small" style="color:${mins >= goal ? "var(--green)" : "var(--muted)"}">${mins >= goal ? "Objectif atteint !" : "Objectif du jour"}</span></div></div>
-      <div class="card stat"><span class="ico" style="color:var(--gold)">★</span><div><div class="big">${Progress.totalStars()}</div><span class="small muted">étoiles gagnées</span></div></div>
+      <div class="card stat"><span class="ico" style="color:var(--gold)">★</span><div><div class="big">${Progress.xp}</div><span class="small muted">XP · +${Progress.xpToday()} aujourd'hui</span></div></div>
       <div class="card stat click" data-leds><span class="ico" style="filter:${leds ? "none" : "grayscale(1) opacity(.5)"}">💡</span><div style="min-width:0"><b style="font-size:17px">Ruban LED</b><br>
         <span class="small" style="color:${leds ? "var(--green)" : "var(--muted)"}">${esc(Leds.label)}</span></div></div>
     </div>
@@ -142,7 +158,7 @@ Screens.home = (root) => {
         <p>${esc(lesson.tip)}</p>
         <div class="go"><button class="btn" data-continue>▶&nbsp; Continuer</button>
           <div style="flex:1;max-width:240px;min-width:140px"><div class="bar"><i style="width:${(done / steps) * 100}%"></i></div>
-          <span class="small muted">Étape ${Math.min(done + 1, steps)} sur ${steps}</span></div></div>
+          <span class="small muted">Exercice ${Math.min(done + 1, steps)} sur ${steps}</span></div></div>
       </div>
       <div class="card week"><b class="title-font" style="font-size:16px;font-weight:600">Cette semaine</b>
         <div class="bars">${week.map(([d, m], i) => `<div title="${Math.round(m)} min"><i class="${m >= goal ? "ok" : ""} ${i === 6 ? "today" : ""}" style="height:${Math.max(4, (100 * m) / mx)}%;${m >= 1 && m < goal ? "background:var(--accent)" : ""}"></i></div>`).join("")}</div>
@@ -164,7 +180,9 @@ Screens.path = (root) => {
   const wide = root.clientWidth > 700;
   const amp = wide ? 110 : Math.min(80, root.clientWidth * 0.18);
   let html = `<div class="page"><h1 class="h1">Parcours</h1><p class="lead">Des leçons courtes, dans l'ordre. Chaque leçon débloque la suivante.</p>`;
-  for (const u of DATA.units) {
+  CHAPTERS.forEach((c, ci) => {
+  html += `<div class="chapter-head">${pill(`CHAPITRE ${ci + 1}`, c.color)}<h2>${esc(c.title)}</h2><p class="muted">${esc(c.subtitle)}</p></div>`;
+  for (const u of c.units) {
     const done = u.lessons.filter((l) => Progress.lessonDone(l)).length;
     html += `<div class="unit-band" style="--u:${u.color}"><div><b>${esc(u.title)}</b><small>${esc(u.subtitle)}</small></div>
       <span class="num" style="font-size:18px;font-weight:700">${done}/${u.lessons.length}</span></div>`;
@@ -182,7 +200,7 @@ Screens.path = (root) => {
       const sym = ldone ? "✓" : unlocked ? "▶" : "🔒";
       const side = x > 0 || (x === 0 && j % 4 === 0) ? "right" : "left";
       const left = side === "right";
-      const sub = ldone ? starsHtml(Progress.lessonStars(l)) : `<small>${unlocked ? `${l.steps.length} étapes` : "Termine la leçon précédente"}</small>`;
+      const sub = ldone ? starsHtml(Progress.lessonStars(l)) : `<small>${unlocked ? `${l.exercises.length} exercices` : "Termine la leçon précédente"}</small>`;
       html += `<button class="node ${cls} ${cur}" ${unlocked ? `data-l="${idx}"` : "disabled"} style="left:calc(50% + ${x}px);top:${y}px;background:${col};--edge:color-mix(in srgb, ${col} 65%, #000);--halo:color-mix(in srgb, ${u.color} 45%, transparent)">${sym}</button>
         <div class="node-label ${left ? "" : "left"}" style="top:${y}px;${left ? `left:calc(50% + ${x + 58}px)` : `right:calc(50% - ${x - 58}px)`}">
           <b style="${unlocked ? "" : "color:var(--faint)"}">${esc(l.title)}</b>${sub}</div>`;
@@ -190,6 +208,7 @@ Screens.path = (root) => {
     });
     html += `</div>`;
   }
+  });
   root.innerHTML = html + `</div>`;
   root.querySelectorAll("[data-l]").forEach((b) => b.addEventListener("click", () => lessonModal(ALL_LESSONS[+b.dataset.l])));
 };
@@ -200,7 +219,7 @@ Screens.library = (root) => {
     `<button class="btn small ${libraryTab === k ? "" : "sec"}" data-tab="${k}">${l}</button>`).join("")}</div>`;
   let body;
   if (libraryTab === "songs") {
-    const items = DATA.library.map((k) => SONGS[k]).sort((a, b) => a.level - b.level);
+    const items = LIBRARY.map((k) => SONGS[k]).sort((a, b) => a.level - b.level);
     body = `<div class="grid">${items.map((s) => songCard(s)).join("")}</div>`;
   } else {
     const items = fileSongs();
@@ -240,11 +259,17 @@ Screens.exercises = (root) => {
     <div class="top"><div class="sq" style="background:color-mix(in srgb, var(--gold) 16%, transparent);color:var(--gold)">𝄞</div>
       <div><b>${esc(q.title)}</b><span class="small muted">${esc(q.desc)}</span></div></div>
     <div class="foot"><span></span>${starsHtml(Progress.quizStars(q.key))}</div></div>`).join("");
-  const ex = DATA.exercises.map((k) => songCard(SONGS[k], "var(--right)")).join("");
+  const ex = PRACTICE.map((k) => songCard(SONGS[k], "var(--right)")).join("");
+  const weak = Progress.weakNotes();
+  const review = weak.length ? `<div class="section" style="margin-top:8px">Révisions</div>
+    <div class="card click song-card" data-review style="max-width:520px"><div class="top"><div class="sq" style="background:color-mix(in srgb, var(--orange) 16%, transparent);color:var(--orange)">↺</div>
+      <div><b>Tes notes difficiles</b><span class="small muted">Les notes que tu rates le plus : ${weak.slice(0, 5).map(fmtNote).join(", ")}</span></div></div></div>` : "";
   root.innerHTML = `<div class="page"><h1 class="h1">Exercices</h1><p class="lead">Technique et lecture : quelques minutes par jour suffisent.</p>
-    <div class="section" style="margin-top:8px">Lecture de notes</div><div class="grid">${quiz}</div>
+    ${review}<div class="section" style="margin-top:8px">Lecture de notes</div><div class="grid">${quiz}</div>
     <div class="section">Gammes, accords et arpèges</div><div class="grid">${ex}</div></div>`;
   root.querySelectorAll("[data-q]").forEach((el) => el.addEventListener("click", () => openQuiz(DATA.quiz[+el.dataset.q])));
+  const rv = root.querySelector("[data-review]");
+  if (rv) rv.onclick = openReview;
   bindSongCards(root);
 };
 

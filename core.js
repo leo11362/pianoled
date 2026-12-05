@@ -57,17 +57,46 @@ const Progress = {
   load() {
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(this.key) || "{}"); } catch (e) { /* données abîmées */ }
-    this.data = { steps: {}, songs: {}, quiz: {}, days: {}, files: {}, ...saved };
+    this.data = { steps: {}, ex: {}, xp: 0, xpDays: {}, errors: {}, songs: {}, quiz: {}, days: {}, files: {}, ...saved };
     this.data.settings = { ...DEFAULT_SETTINGS, ...(saved.settings || {}) };
   },
   save() { try { localStorage.setItem(this.key, JSON.stringify(this.data)); } catch (e) { toast("Sauvegarde impossible (mémoire pleine ?)"); } },
   get settings() { return this.data.settings; },
   set(k, v) { this.data.settings[k] = v; this.save(); },
-  stepStars(lesson, i) { return this.data.steps[`${lesson.key}:${i}`] || 0; },
-  recordStep(lesson, i, s) { const k = `${lesson.key}:${i}`; this.data.steps[k] = Math.max(s, this.data.steps[k] || 0); this.save(); },
-  lessonDone(lesson) { return lesson.steps.every((_, i) => this.stepStars(lesson, i) > 0); },
-  lessonStars(lesson) { return this.lessonDone(lesson) ? this.stepStars(lesson, lesson.steps.length - 1) : 0; },
-  nextStep(lesson) { const i = lesson.steps.findIndex((_, k) => !this.stepStars(lesson, k)); return i < 0 ? lesson.steps.length - 1 : i; },
+  // une leçon = une suite d'exercices ; étoiles par exercice (clé = id de l'exercice)
+  stepStars(lesson, i) { return this.data.ex[lesson.exercises[i].id] || 0; },
+  recordStep(lesson, i, s) {          // renvoie les XP gagnés
+    const ex = lesson.exercises[i], before = this.data.ex[ex.id] || 0;
+    this.data.ex[ex.id] = Math.max(s, before);
+    let xp = 0;
+    if (s) { xp = Math.round((ex.xpReward * s) / 3 * (before === 3 ? 0.5 : 1)); this.addXp(xp); }
+    this.save();
+    return xp;
+  },
+  lessonDone(lesson) { return lesson.exercises.every((_, i) => this.stepStars(lesson, i) > 0); },
+  lessonStars(lesson) { return this.lessonDone(lesson) ? Math.min(...lesson.exercises.map((_, i) => this.stepStars(lesson, i))) : 0; },
+  nextStep(lesson) { const i = lesson.exercises.findIndex((_, k) => !this.stepStars(lesson, k)); return i < 0 ? lesson.exercises.length - 1 : i; },
+  migrate() {                          // ancien parcours (clés « u1l1:0 ») -> nouveau programme
+    const old = this.data.steps || {};
+    if (this.data.migrated || !Object.keys(old).length) return;
+    for (const l of ALL_LESSONS) {
+      if (!l.legacy) continue;
+      const plays = l.exercises.filter((e) => e.legacyStep !== undefined && e.legacyStep !== null);
+      const stars = plays.map((e) => old[`${l.legacy}:${e.legacyStep}`] || 0);
+      plays.forEach((e, k) => { if (stars[k]) this.data.ex[e.id] = Math.max(stars[k], this.data.ex[e.id] || 0); });
+      if (stars.length && stars.every(Boolean)) for (const e of l.exercises) if (!this.data.ex[e.id]) this.data.ex[e.id] = Math.min(...stars);
+    }
+    this.data.migrated = true;
+    this.save();
+  },
+  addXp(xp) { const t = this.today(); this.data.xp = (this.data.xp || 0) + xp; this.data.xpDays[t] = (this.data.xpDays[t] || 0) + xp; },
+  get xp() { return this.data.xp || 0; },
+  xpToday() { return this.data.xpDays[this.today()] || 0; },
+  noteError(note, delta = 1) {         // notes ratées (+1) / réussies (-1) : sert aux révisions
+    const v = Math.max(0, (this.data.errors[note] || 0) + delta);
+    if (v) this.data.errors[note] = v; else delete this.data.errors[note];
+  },
+  weakNotes(count = 8) { return Object.entries(this.data.errors).sort((a, b) => b[1] - a[1]).slice(0, count).map(([k]) => +k); },
   unlocked(index) { return index === 0 || this.lessonDone(ALL_LESSONS[index - 1]); },
   songStars(k) { return this.data.songs[k] || 0; },
   recordSong(k, s) { this.data.songs[k] = Math.max(s, this.data.songs[k] || 0); this.save(); },
@@ -97,8 +126,27 @@ const Progress = {
 setInterval(() => Progress.save(), 30000);
 
 // ================================================================ contenu
-const SONGS = DATA.songs;
-const ALL_LESSONS = DATA.units.flatMap((u) => u.lessons.map((l) => Object.assign(l, { unit: u })));
+// programme généré par tools/build_curriculum.py : chapitres -> unités -> leçons -> exercices
+const TYPE_LABEL = { note_reading: "Lecture de notes", interval_recognition: "Intervalles", chord_recognition: "Accords", rhythm: "Rythme", play: "Jouer" };
+const SONGS = {};
+for (const s of [...DATA.library, ...DATA.practice]) SONGS[s.key] = s;
+const LIBRARY = DATA.library.map((s) => s.key), PRACTICE = DATA.practice.map((s) => s.key);
+const CHAPTERS = DATA.chapters;
+for (const ex of Object.values(DATA.exercises)) {
+  if (ex.type !== "play") continue;
+  Object.assign(ex, { hands: ex.hand, mode: ex.validation.mode, song: { key: ex.id, title: ex.title || ex.label, composer: "Exercice", notes: ex.notes } });
+}
+const ALL_LESSONS = [];
+for (const c of CHAPTERS) for (const u of c.units) {
+  Object.assign(u, { key: u.id, color: c.color, chapter: c });
+  for (const l of u.lessons) {
+    l.exercises = l.exercises.map((id) => (typeof id === "string" ? DATA.exercises[id] : id));
+    Object.assign(l, { key: l.id, unit: u, steps: l.exercises });
+    ALL_LESSONS.push(l);
+  }
+}
+const UNITS = CHAPTERS.flatMap((c) => c.units);
+function exTypeLabel(ex) { return ex.type === "play" ? MODE_LABEL[ex.mode] === "Attente" ? "Jouer" : MODE_LABEL[ex.mode] : TYPE_LABEL[ex.type]; }
 function fileSongs() {
   return Object.values(Progress.data.files || {}).sort((a, b) => a.title.localeCompare(b.title));
 }

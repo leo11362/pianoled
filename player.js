@@ -17,9 +17,9 @@ function shade(hex, f) {      // assombrit (f < 1) ou éclaircit (f > 1) une cou
 }
 
 class Player {
-  constructor(song, steps, stepIdx = 0, { lesson = null, free = false } = {}) {
-    this.song = song; this.steps = steps; this.stepIdx = stepIdx; this.lesson = lesson; this.free = free;
-    this.notes = song.notes.map(([s, d, n, h]) => ({ start: s, end: s + d, note: n, hand: h || RIGHT, vel: 84 }))
+  constructor(song, steps, stepIdx = 0, { lesson = null, free = false, exIndex = null } = {}) {
+    this.song = song; this.steps = steps; this.stepIdx = stepIdx; this.lesson = lesson; this.free = free; this.exIndex = exIndex;
+    this.notes = song.notes.map(([s, d, n, h, f]) => ({ start: s, end: s + d, note: n, hand: h || RIGHT, finger: f || 0, vel: 84 }))
       .sort((a, b) => a.start - b.start || a.note - b.note);
     this.starts = this.notes.map((n) => n.start);
     this.maxDur = Math.max(1, ...this.notes.map((n) => n.end - n.start));
@@ -142,8 +142,12 @@ class Player {
   good1(note, hand) {
     this.good++; this.combo++; this.bestCombo = Math.max(this.bestCombo, this.combo);
     this.burst(note, this.handColor(hand), 14);
+    if (this.lesson) Progress.noteError(note, -1);
   }
-  bad(note) { this.wrong++; this.combo = 0; this.flash[note] = performance.now() + 350; }
+  bad(note) {
+    this.wrong++; this.combo = 0; this.flash[note] = performance.now() + 350;
+    if (this.lesson) for (const [n, played] of this.pending) if (!played) Progress.noteError(n);    // la note attendue est à revoir
+  }
 
   window(ahead) {
     const lo = bisectLeft(this.starts, this.t - this.maxDur), hi = bisectRight(this.starts, this.t + ahead);
@@ -201,11 +205,12 @@ class Player {
     if (this.mode === "listen") { this.result = { stars: null, acc: null }; }
     else {
       const acc = this.accuracy(), stars = starsFor(acc);
-      if (!this.free && this.lesson) Progress.recordStep(this.lesson, this.stepIdx, stars);
+      let xp = 0;
+      if (!this.free && this.lesson) xp = Progress.recordStep(this.lesson, this.exIndex ?? this.stepIdx, stars);
       else if (!this.free && this.stepIdx === this.steps.length - 1) Progress.recordSong(this.song.key, stars);
       else if (this.free && this.mode === "rhythm" && this.handsKey === songHands(this.song) && this.tempo >= 1) Progress.recordSong(this.song.key, stars);
       Progress.save();
-      this.result = { stars, acc };
+      this.result = { stars, acc, xp };
     }
     this.renderHead();
     this.renderResult();
@@ -320,11 +325,12 @@ class Player {
     if (!this.root) return;
     const h = this.root.querySelector("[data-head]");
     const sub = this.free ? `Jeu libre · ${HAND_LABEL[this.handsKey]} · ${MODE_LABEL[this.mode]}`
+      : this.lesson ? `Exercice ${this.exIndex + 1}/${this.lesson.exercises.length} · ${this.step.label} · ${MODE_LABEL[this.mode]} · ${Math.round(this.tempo * 100)} %`
       : `Étape ${this.stepIdx + 1}/${this.steps.length} · ${this.step.label} · ${MODE_LABEL[this.mode]} · ${Math.round(this.tempo * 100)} %`;
     const loopLbl = this.loopA === null ? "Boucle" : this.loopB === null ? "Fin ?" : "Boucle ✕";
     const mic = Input.micOn;
     h.innerHTML = `<button class="icon-btn" data-a="back" aria-label="Retour">←</button>
-      <div class="p-title"><b>${esc(this.song.title)}</b><small>${esc(sub)}</small></div>
+      <div class="p-title"><b>${esc(this.lesson ? this.lesson.title : this.song.title)}</b><small>${esc(sub)}</small></div>
       <div class="p-tools">
         <button class="btn sec small" data-a="restart" title="Recommencer (Début)" style="width:40px;padding:0">↺</button>
         <button class="btn small" data-a="play" title="Lecture / pause (Espace)" style="width:48px;padding:0">${this.playing ? "❚❚" : "▶"}</button>
@@ -361,11 +367,13 @@ class Player {
         <div class="big-stars">${[0, 1, 2].map((i) => (i < s ? `<b style="animation-delay:${0.25 * i}s">★</b>` : "★")).join("")}</div>
         <div class="pct">${Math.round(res.acc * 100)} %</div>
         <div class="small muted">Justes ${this.good} · Fausses ${this.wrong}${this.mode === "rhythm" ? ` · Manquées ${this.missed}` : ""} · Meilleur combo ${this.bestCombo}</div>
+        ${res.xp ? `<div class="xp-gain">+${res.xp} XP</div>` : ""}
         ${s === 0 ? `<div class="small" style="color:var(--orange);margin-top:6px">Il faut 60 % pour valider. Essaie de ralentir !</div>` : ""}`;
     }
     const passed = res.stars !== null && res.stars > 0;
     const btns = [];
-    if (!this.free && passed && this.stepIdx < this.steps.length - 1) btns.push(["Étape suivante", "next"]);
+    if (passed && this.lesson && this.exIndex < this.lesson.exercises.length - 1) btns.push(["Exercice suivant", "nextex"]);
+    else if (!this.free && passed && !this.lesson && this.stepIdx < this.steps.length - 1) btns.push(["Étape suivante", "next"]);
     else if (!this.free && passed && this.lesson && nextLesson(this.lesson)) btns.push(["Leçon suivante", "lesson"]);
     btns.push(["Rejouer", "again"]);
     btns.push(["Retour", "back"]);
@@ -373,6 +381,7 @@ class Player {
       `<button class="btn ${a === "back" ? "ghost" : i === 0 ? "" : "sec"}" data-r="${a}">${l}</button>`).join("")}</div></div></div>`;
     const act = {
       next: () => { this.stepIdx++; this.applyStep(); },
+      nextex: () => openLesson(this.lesson, this.exIndex + 1),
       lesson: () => openLesson(nextLesson(this.lesson)),
       again: () => this.restart(),
       back: () => Router.closeOverlay(),
@@ -539,6 +548,13 @@ class Player {
       if (this.isLearned(n.hand) && h > 22 && w >= 14) {
         g.fillStyle = "#fff";
         g.fillText(nameFr(n.note), x + w / 2, yt + h - 3);
+        if (n.finger && h > 44) {                  // doigté dans une pastille blanche
+          const cy = yt + 12, rr = Math.min(9, w / 2 - 1);
+          g.beginPath(); g.arc(x + w / 2, cy, rr, 0, Math.PI * 2); g.fill();
+          g.fillStyle = col; g.textBaseline = "middle";
+          g.fillText(String(n.finger), x + w / 2, cy + 1);
+          g.textBaseline = "bottom";
+        }
       }
     }
     g.restore();
