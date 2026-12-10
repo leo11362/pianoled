@@ -123,6 +123,103 @@ function songModal(song) {
   });
 }
 
+// ---------------------------------------------------------------- morceau du jour, succès, métronome
+function songOfTheDay() {
+  const d = new Date(), seed = d.getFullYear() * 400 + d.getMonth() * 32 + d.getDate();
+  const pool = LIBRARY.filter((k) => Progress.songStars(k) < 3);
+  const list = pool.length ? pool : LIBRARY;
+  return SONGS[list[(seed * 7919) % list.length]];
+}
+
+function achievements() {
+  const songs = Progress.data.songs, three = Object.values(songs).filter((v) => v === 3).length;
+  const played = Object.values(songs).filter((v) => v > 0).length;
+  const lessons = ALL_LESSONS.filter((l) => Progress.lessonDone(l)).length;
+  const days = Object.values(Progress.data.days).filter((v) => v >= 60).length;
+  const totalMin = Object.values(Progress.data.days).reduce((a, b) => a + b, 0) / 60;
+  const best = (() => { let b = 0, n = 0; const d = new Date(); for (let k = 0; k < 400; k++) { if ((Progress.data.days[Progress.dayKey(d)] || 0) >= 60) { n++; b = Math.max(b, n); } else n = 0; d.setDate(d.getDate() - 1); } return b; })();
+  const catDone = (c) => LIBRARY.filter((k) => songCat(k) === c).every((k) => Progress.songStars(k) > 0);
+  const lvl3 = LIBRARY.filter((k) => SONGS[k].level === 3 && Progress.songStars(k) > 0).length;
+  const quizzes = Object.values(Progress.data.quiz).filter((v) => v === 3).length;
+  const A = (ico, name, desc, v, goal) => ({ ico, name, desc, ok: v >= goal, prog: v / goal });
+  return [
+    A("🎹", "Premières notes", "Termine ta première leçon", lessons, 1),
+    A("📚", "Bon élève", "Termine 10 leçons", lessons, 10),
+    A("🎓", "Diplômé", "Termine toutes les leçons", lessons, ALL_LESSONS.length),
+    A("🎵", "Premier morceau", "Joue un morceau en entier", played, 1),
+    A("🎶", "Répertoire", "Joue 10 morceaux différents", played, 10),
+    A("🏆", "Collectionneur", "25 morceaux différents", played, 25),
+    A("⭐", "Perfection", "3 étoiles sur un morceau", three, 1),
+    A("🌟", "Virtuose", "3 étoiles sur 10 morceaux", three, 10),
+    A("🔥", "En feu", "Joue 3 jours de suite", best, 3),
+    A("📅", "Une semaine", "Joue 7 jours de suite", best, 7),
+    A("💎", "Un mois !", "Joue 30 jours de suite", best, 30),
+    A("⏱", "Une heure", "60 minutes de pratique au total", totalMin, 60),
+    A("🧠", "Lecteur", "3 étoiles à 3 exercices de lecture", quizzes, 3),
+    A("🎄", "Esprit de Noël", "Joue tous les chants de Noël", catDone("noel") ? 1 : 0, 1),
+    A("🦁", "Courageux", "Joue 3 morceaux difficiles", lvl3, 3),
+    A("✨", "Assidu", "Pratique 20 jours au total", days, 20),
+  ];
+}
+
+const Metro = { bpm: 80, beats: 4, on: false, timer: 0, next: 0, beat: 0, leds: true };
+function metroTick() {
+  const ctx = Sound.ensure();
+  while (Metro.next < ctx.currentTime + 0.1) {
+    const accent = Metro.beat % Metro.beats === 0, t = Metro.next;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = accent ? 1500 : 1000;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(accent ? 0.6 : 0.35, t + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+    o.connect(g).connect(Sound.master); o.start(t); o.stop(t + 0.07);
+    const b = Metro.beat % Metro.beats, delay = Math.max(0, (t - ctx.currentTime) * 1000);
+    setTimeout(() => {
+      document.querySelectorAll("[data-mdot]").forEach((el, i) => el.classList.toggle("on", i === b));
+      if (Metro.leds && Leds.connected) { const n = accent ? 60 : 72; Leds.send([[NOTE_ON, n, 100]]); setTimeout(() => Leds.send([[NOTE_OFF, n, 0]]), 90); }
+    }, delay);
+    Metro.beat++; Metro.next += 60 / Metro.bpm;
+  }
+}
+function metroStart() { const ctx = Sound.ensure(); Metro.on = true; Metro.beat = 0; Metro.next = ctx.currentTime + 0.08; clearInterval(Metro.timer); Metro.timer = setInterval(metroTick, 25); }
+function metroStop() { Metro.on = false; clearInterval(Metro.timer); document.querySelectorAll("[data-mdot]").forEach((el) => el.classList.remove("on")); }
+const TEMPO_NAME = (b) => b < 60 ? "Largo (très lent)" : b < 76 ? "Adagio (lent)" : b < 108 ? "Andante / Moderato" : b < 140 ? "Allegro (rapide)" : "Presto (très rapide)";
+let tapTimes = [];
+function metronomeModal() {
+  const render = (card) => {
+    card.querySelector("[data-bpm]").textContent = Metro.bpm;
+    card.querySelector("[data-tname]").textContent = TEMPO_NAME(Metro.bpm);
+    card.querySelector("[data-range]").value = Metro.bpm;
+    card.querySelector("[data-dots]").innerHTML = Array.from({ length: Metro.beats }, (_, i) => `<i data-mdot class="${i === 0 ? "acc" : ""}"></i>`).join("");
+    card.querySelectorAll("[data-mb]").forEach((b) => b.classList.toggle("on", +b.dataset.mb === Metro.beats));
+    card.querySelector("[data-play]").textContent = Metro.on ? "■ Arrêter" : "▶ Démarrer";
+  };
+  Router.modal(`<h2>Métronome</h2><p class="muted" style="margin:4px 0 16px">Joue tes gammes et tes morceaux bien en rythme.</p>
+    <div style="text-align:center"><div class="num" style="font-size:56px;font-weight:800;line-height:1" data-bpm></div>
+      <div class="small muted">battements par minute · <span data-tname></span></div>
+      <div class="m-dots" data-dots></div>
+      <div style="display:flex;gap:8px;justify-content:center;align-items:center;margin:10px 0">
+        <button class="btn sec small" data-d="-5">−5</button><button class="btn sec small" data-d="-1">−1</button>
+        <input type="range" min="30" max="220" data-range style="width:180px">
+        <button class="btn sec small" data-d="1">+1</button><button class="btn sec small" data-d="5">+5</button></div>
+      <div class="seg" style="margin:6px 0 14px">${[2, 3, 4, 6].map((b) => `<button data-mb="${b}">${b} temps</button>`).join("")}</div>
+      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn" data-play></button><button class="btn sec" data-tap>Tape le tempo</button></div>
+      <label class="small muted" style="display:block;margin-top:14px"><input type="checkbox" data-mleds ${Metro.leds ? "checked" : ""}> Clignoter aussi sur le ruban LED (Do du milieu)</label></div>`, (card) => {
+    render(card);
+    const set = (v) => { Metro.bpm = clamp(Math.round(v), 30, 220); render(card); };
+    card.querySelectorAll("[data-d]").forEach((b) => b.onclick = () => set(Metro.bpm + +b.dataset.d));
+    card.querySelector("[data-range]").oninput = (e) => set(+e.target.value);
+    card.querySelectorAll("[data-mb]").forEach((b) => b.onclick = () => { Metro.beats = +b.dataset.mb; Metro.beat = 0; render(card); });
+    card.querySelector("[data-play]").onclick = () => { Metro.on ? metroStop() : metroStart(); render(card); };
+    card.querySelector("[data-mleds]").onchange = (e) => { Metro.leds = e.target.checked; };
+    card.querySelector("[data-tap]").onclick = () => {
+      const now = performance.now();
+      tapTimes = tapTimes.filter((t) => now - t < 3000); tapTimes.push(now);
+      if (tapTimes.length >= 2) set(60000 / ((tapTimes[tapTimes.length - 1] - tapTimes[0]) / (tapTimes.length - 1)));
+    };
+  });
+  const bg = $("#modal"), close = bg.onclick;
+  bg.onclick = (e) => { if (e.target === bg || e.target.closest("[data-close]")) metroStop(); close(e); };
+}
+
 // ---------------------------------------------------------------- écrans
 const Screens = {};
 
@@ -165,8 +262,13 @@ Screens.home = (root) => {
         <div class="days">${week.map(([d], i) => `<span style="${i === 6 ? "color:var(--text);font-weight:600" : ""}">${DAYS_FR[d.getDay()][0]}</span>`).join("")}</div>
       </div>
     </div>
+    <div class="section">Morceau du jour</div>
+    <div class="grid">${songCard(songOfTheDay(), "var(--gold)", "☀")}</div>
     <div class="section">Morceaux pour toi</div>
     <div class="grid">${recos.map((s) => songCard(s)).join("")}</div>
+    <div class="section">Tes succès <span class="small muted" style="font-weight:500">${achievements().filter((a) => a.ok).length} / ${achievements().length}</span></div>
+    <div class="badges">${achievements().map((a) => `<div class="badge ${a.ok ? "ok" : ""}" title="${esc(a.desc)}"><span class="b-ico">${a.ico}</span><b>${esc(a.name)}</b><small>${esc(a.desc)}</small>
+      ${a.ok ? "" : `<div class="bar"><i style="width:${Math.round(Math.min(1, a.prog) * 100)}%"></i></div>`}</div>`).join("")}</div>
   </div>`;
   root.querySelector("[data-leds]").onclick = () => Router.go("settings");
   root.querySelector("[data-lesson]").onclick = (e) => { if (!e.target.closest("[data-continue]")) lessonModal(lesson); };
@@ -214,13 +316,34 @@ Screens.path = (root) => {
 };
 
 let libraryTab = "songs";
+const libFilter = { q: "", level: 0, cat: "all" };
+const CATEGORIES = [["all", "Tout"], ["kids", "Comptines"], ["classic", "Classique"], ["noel", "Noël"], ["world", "Monde & folk"]];
+const SONG_CAT = {
+  clair: "kids", jacques: "kids", twinkle: "kids", marie: "kids", buns: "kids", macdo: "kids", london: "kids", lightly: "kids",
+  row: "kids", birthday: "kids", yankee: "world", saints: "world", susanna: "world", marseillaise: "world", auld: "world",
+  grace: "world", greensleeves: "world", korobeiniki: "world", scarborough: "world", cucaracha: "world", sakura: "world",
+  jingle: "noel", wish: "noel", silent: "noel", carol: "noel", deck: "noel", joy: "noel",
+};
+const songCat = (k) => SONG_CAT[k] || "classic";
+function songMatches(s) {
+  const q = libFilter.q.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const hay = `${s.title} ${s.composer}`.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return (!q || hay.includes(q)) && (!libFilter.level || s.level === libFilter.level) && (libFilter.cat === "all" || songCat(s.key) === libFilter.cat);
+}
 Screens.library = (root) => {
   const tabs = `<div class="tabs">${[["songs", "Bibliothèque"], ["files", "Mes fichiers"]].map(([k, l]) =>
     `<button class="btn small ${libraryTab === k ? "" : "sec"}" data-tab="${k}">${l}</button>`).join("")}</div>`;
   let body;
   if (libraryTab === "songs") {
-    const items = LIBRARY.map((k) => SONGS[k]).sort((a, b) => a.level - b.level);
-    body = `<div class="grid">${items.map((s) => songCard(s)).join("")}</div>`;
+    const all = LIBRARY.map((k) => SONGS[k]);
+    const items = all.filter(songMatches).sort((a, b) => a.level - b.level || a.title.localeCompare(b.title));
+    const done = all.filter((s) => Progress.songStars(s.key) === 3).length;
+    body = `<div class="lib-tools">
+        <input type="search" class="search" placeholder="🔍 Chercher un morceau ou un compositeur…" value="${esc(libFilter.q)}" data-q>
+        <div class="seg">${CATEGORIES.map(([k, l]) => `<button class="${libFilter.cat === k ? "on" : ""}" data-cat="${k}">${l}</button>`).join("")}</div>
+        <div class="seg">${[[0, "Tous niveaux"], [1, "Facile"], [2, "Moyen"], [3, "Difficile"]].map(([v, l]) => `<button class="${libFilter.level === v ? "on" : ""}" data-lv="${v}">${l}</button>`).join("")}</div>
+        <span class="small muted">${items.length} morceau${items.length > 1 ? "x" : ""} · ${done}/${all.length} maîtrisés ★★★</span></div>
+      ${items.length ? `<div class="grid">${items.map((s) => songCard(s)).join("")}</div>` : `<div class="empty">Aucun morceau ne correspond.</div>`}`;
   } else {
     const items = fileSongs();
     body = `<div style="display:flex;gap:10px;margin-bottom:20px;flex-wrap:wrap">
@@ -230,6 +353,16 @@ Screens.library = (root) => {
   }
   root.innerHTML = `<div class="page"><h1 class="h1">Morceaux</h1><p class="lead">Joue des classiques, ou tes propres fichiers MIDI.</p>${tabs}${body}</div>`;
   root.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { libraryTab = b.dataset.tab; Router.refresh(); }));
+  root.querySelectorAll("[data-cat]").forEach((b) => b.onclick = () => { libFilter.cat = b.dataset.cat; Router.refresh(); });
+  root.querySelectorAll("[data-lv]").forEach((b) => b.onclick = () => { libFilter.level = +b.dataset.lv; Router.refresh(); });
+  const q = root.querySelector("[data-q]");
+  if (q) q.oninput = () => {
+    libFilter.q = q.value;
+    const pos = q.selectionStart;
+    Router.refresh();
+    const q2 = document.querySelector("[data-q]");
+    if (q2) { q2.focus(); q2.setSelectionRange(pos, pos); }
+  };
   const inp = root.querySelector("[data-import]");
   if (inp) inp.addEventListener("change", () => importMidi(inp.files));
   bindSongCards(root);
@@ -265,9 +398,13 @@ Screens.exercises = (root) => {
     <div class="card click song-card" data-review style="max-width:520px"><div class="top"><div class="sq" style="background:color-mix(in srgb, var(--orange) 16%, transparent);color:var(--orange)">↺</div>
       <div><b>Tes notes difficiles</b><span class="small muted">Les notes que tu rates le plus : ${weak.slice(0, 5).map(fmtNote).join(", ")}</span></div></div></div>` : "";
   root.innerHTML = `<div class="page"><h1 class="h1">Exercices</h1><p class="lead">Technique et lecture : quelques minutes par jour suffisent.</p>
-    ${review}<div class="section" style="margin-top:8px">Lecture de notes</div><div class="grid">${quiz}</div>
+    ${review}<div class="section" style="margin-top:8px">Outils</div>
+    <div class="grid"><div class="card click song-card" data-metro><div class="top"><div class="sq" style="background:color-mix(in srgb, var(--accent) 16%, transparent);color:var(--accent)">𝅘𝅥</div>
+      <div><b>Métronome</b><span class="small muted">Garde le tempo, même sur les LEDs</span></div></div></div></div>
+    <div class="section">Lecture de notes</div><div class="grid">${quiz}</div>
     <div class="section">Gammes, accords et arpèges</div><div class="grid">${ex}</div></div>`;
   root.querySelectorAll("[data-q]").forEach((el) => el.addEventListener("click", () => openQuiz(DATA.quiz[+el.dataset.q])));
+  root.querySelector("[data-metro]").onclick = metronomeModal;
   const rv = root.querySelector("[data-review]");
   if (rv) rv.onclick = openReview;
   bindSongCards(root);
