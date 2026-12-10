@@ -270,6 +270,7 @@ class Player {
   // ================================================================ interface (DOM)
   mount(root) {
     this.root = root;
+    Input.voiceForSong(this.song.key);
     root.innerHTML = `<div class="p-head"><div class="p-row" data-head></div>
         <div class="seek" data-seek><div class="track"></div><div class="loopz hidden"></div><div class="fill"></div><div class="knob"></div>
         <div class="times"><span data-t0>0:00</span><span>${fmtTime(this.songEnd)}</span></div></div></div>

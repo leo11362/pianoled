@@ -49,7 +49,7 @@ function toast(msg, ms = 3500) {
 // ================================================================ progression (localStorage)
 const DEFAULT_SETTINGS = {
   goal_min: 10, red_s: 1.5, orange_s: 0.75, led_help_quiz: true, view_staff: true,
-  theme: "auto", input: "auto", sound: true, accomp: true, octave_ok: true, mic_gain: 1,
+  theme: "auto", input: "auto", sound: true, accomp: true, octave_ok: true, mic_gain: 1, piano_voice: true,
 };
 const Progress = {
   key: "pianoled.progress.v1",
@@ -252,10 +252,18 @@ const Leds = {
     changed();
   },
 
-  async connectUsb() {
+  async autoUsb() {                 // port déjà autorisé lors d'une visite précédente : connexion sans question
+    if (!navigator.serial || this.connected) return;
+    try {
+      const ports = await navigator.serial.getPorts();
+      if (ports.length) await this.connectUsb(ports[0], true);
+    } catch (e) { /* rien */ }
+  },
+
+  async connectUsb(known = null, quiet = false) {
     if (!navigator.serial) { toast("USB indisponible dans ce navigateur (Chrome ou Edge sur ordinateur)."); return; }
     try {
-      const port = await navigator.serial.requestPort();
+      const port = known || await navigator.serial.requestPort();
       await this.disconnect();
       await port.open({ baudRate: 921600 });
       this.port = port;
@@ -265,7 +273,8 @@ const Leds = {
       await new Promise((r) => setTimeout(r, 1500));     // l'ESP32 redémarre à l'ouverture du port
       this.afterConnect();
     } catch (e) {
-      if (e.name !== "NotFoundError") toast("Connexion USB impossible : " + e.message + " (port déjà utilisé par l'appli PC ?)");
+      if (e.name !== "NotFoundError" && !quiet) toast("Connexion USB impossible : " + e.message + " (port déjà utilisé par l'appli PC ? Ferme-la.)");
+      if (quiet) { this.kind = null; this.writer = null; this.port = null; }
     }
     changed();
   },
@@ -333,10 +342,16 @@ const Leds = {
   },
 };
 
+// Sons General MIDI choisis pour certains morceaux (piano à queue sinon), comme dans l'appli PC
+const ECHO_CH = 4;
+const SONG_VOICE = { wedding: 19, grace: 19, silent: 19, greensleeves: 24, pachelbel: 48, morning: 73,
+  marseillaise: 56, saints: 56, yankee: 73, twinkle: 10, jingle: 10, menuet: 6, carol: 10 };
+window.addEventListener("pagehide", () => Input.setLocal(true));   // le piano retrouve son propre son
+
 // ================================================================ entrées : piano MIDI, micro, clavier, écran
 const Input = {
   listeners: new Set(),
-  midiAccess: null, midiName: "", micOn: false,
+  midiAccess: null, midiName: "", micOn: false, midiError: "", midiOut: null, localOff: false, voice: null,
   emit(note, vel, on, source) {
     if (source !== "midi" && source !== "mic") { if (on) Sound.on(note, vel); else Sound.off(note); }
     if (source !== "mic") Leds.send([[on ? NOTE_ON : NOTE_OFF, note, on ? vel : 0]]);
@@ -344,13 +359,19 @@ const Input = {
   },
 
   // ---- piano en USB (Web MIDI)
-  async initMidi() {
-    if (!navigator.requestMIDIAccess) return;
+  async initMidi(user = false) {
+    if (!navigator.requestMIDIAccess) { this.midiError = "Ce navigateur ne gère pas le MIDI : utilise Chrome ou Edge."; changed(); return; }
     try {
       this.midiAccess = await navigator.requestMIDIAccess();
+      this.midiError = "";
       this.midiAccess.onstatechange = () => this.bindMidi();
       this.bindMidi();
-    } catch (e) { /* refusé */ }
+      if (user) toast(this.midiName ? `Piano connecté : ${this.midiName}` : "Aucun piano MIDI trouvé : câble USB TO HOST branché et piano allumé ?");
+    } catch (e) {
+      this.midiError = "Chrome a bloqué le MIDI : clique sur le cadenas à gauche de l'adresse → « Appareils MIDI » → Autoriser, puis recharge la page.";
+      if (user) toast(this.midiError);
+      changed();
+    }
   },
   bindMidi() {
     const names = [];
@@ -361,11 +382,38 @@ const Input = {
         if (type === 0x90 && v > 0) this.emit(n, v, true, "midi");
         else if (type === 0x80 || type === 0x90) this.emit(n, 0, false, "midi");
         else if (type === 0xb0 && (n === 64 || n === 123)) Leds.send([[0xb0, n, v]]);
+        if (this.localOff && this.midiOut && type >= 0x80 && type <= 0xe0) {     // écho avec le son du morceau
+          try { this.midiOut.send([type | ECHO_CH, n, v === undefined ? 0 : v].slice(0, e.data.length)); } catch (err) { /* rien */ }
+        }
       };
     });
     this.midiName = names[0] || "";
+    this.midiOut = null;
+    this.midiAccess.outputs.forEach((o) => { if (!this.midiOut && (!this.midiName || o.name === this.midiName)) this.midiOut = o; });
+    if (this.voice !== null) { const v = this.voice; this.voice = null; this.setVoice(v); }
     changed();
   },
+
+  // ---- son du piano : le clavier du Yamaha est rendu muet (Local Off) et chaque note lui est renvoyée
+  // sur le canal ECHO_CH avec le son choisi pour le morceau (il ignore les changements de son de son clavier).
+  setLocal(on) {
+    if (!this.midiOut || on === !this.localOff) return;
+    try {
+      this.midiOut.send([0xb0, 122, on ? 127 : 0]);
+      if (on) this.midiOut.send([0xb0 | ECHO_CH, 123, 0]);
+      this.localOff = !on;
+    } catch (e) { /* rien */ }
+  },
+  setVoice(prog) {
+    if (!Progress.settings.piano_voice) { this.setLocal(true); this.voice = null; return; }
+    if (!this.midiOut) { this.voice = prog; return; }
+    if (prog !== this.voice) {
+      try { this.midiOut.send([0xb0 | ECHO_CH, 0, 0]); this.midiOut.send([0xb0 | ECHO_CH, 32, 0]); this.midiOut.send([0xc0 | ECHO_CH, prog]); } catch (e) { return; }
+      this.voice = prog;
+    }
+    this.setLocal(false);
+  },
+  voiceForSong(key) { this.setVoice(SONG_VOICE[key] ?? 0); },
   get midiConnected() { return !!this.midiName; },
 
   // ---- micro

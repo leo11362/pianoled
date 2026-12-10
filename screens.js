@@ -287,13 +287,15 @@ Screens.settings = (root) => {
     ? `<button class="btn sec small" data-ledfx>Effets & calibration</button><button class="btn sec small" data-disc>Déconnecter</button>`
     : `${Leds.bleAvailable() ? `<button class="btn small" data-ble>Bluetooth</button>` : ""}${Leds.usbAvailable() ? `<button class="btn sec small" data-usb>Câble USB</button>` : ""}
        ${!Leds.bleAvailable() && !Leds.usbAvailable() ? `<span class="small muted">Ce navigateur ne gère ni Bluetooth ni USB : utilise Chrome (Android / PC) ou Bluefy (iPhone).</span>` : ""}`;
-  const pianoSub = Input.midiConnected ? `Piano MIDI détecté : ${esc(Input.midiName)}` :
+  const pianoSub = Input.midiConnected ? `<span style="color:var(--green)">● Piano MIDI : ${esc(Input.midiName)}</span>` :
+    Input.midiError ? `<span style="color:var(--red)">${esc(Input.midiError)}</span>` :
     "Branche le piano en USB (Web MIDI), ou laisse le micro écouter le piano";
 
   root.innerHTML = `<div class="page set-group"><h1 class="h1">Réglages</h1><p class="lead">Tout est enregistré sur cet appareil.</p>
     <div class="section" style="margin-top:6px">Matériel</div>
     ${row("Ruban LED (ESP32)", leds ? `<span style="color:var(--green)">● ${esc(Leds.label)}</span>` : "Non connecté — Bluetooth « PianoLED » ou câble USB", `<div style="display:flex;gap:8px;flex-wrap:wrap">${ledCtrl}</div>`)}
-    ${row("Entrée du piano", pianoSub, seg("input", [["auto", "Auto"], ["midi", "Piano MIDI"], ["mic", "Micro"]]))}
+    ${row("Entrée du piano", pianoSub, `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${Input.midiConnected ? "" : `<button class="btn small" data-midi>Connecter le piano</button>`}${seg("input", [["auto", "Auto"], ["midi", "Piano MIDI"], ["mic", "Micro"]])}</div>`)}
+    ${row("Son du piano automatique", "Le piano prend le bon son pour chaque morceau (orgue, flûte…), piano pour les leçons", toggle("piano_voice"))}
     ${row("Sensibilité du micro", Input.micOn ? `Niveau : <span class="meter" style="display:inline-block;vertical-align:middle"><i data-meter></i></span> <b data-heard class="num"></b>` : "Gain appliqué au micro (augmente-le si le piano est loin)",
       `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${stepper("mic_gain", `×${s.mic_gain.toFixed(1)}`)}<button class="btn sec small" data-mictest>${Input.micOn ? "Couper le micro" : "Tester le micro"}</button></div>`)}
     ${row("Son de l'appareil", "Pour entendre les notes jouées à l'écran ou au clavier de l'ordinateur", toggle("sound"))}
@@ -324,7 +326,7 @@ Screens.settings = (root) => {
   };
   root.querySelectorAll("[data-inc]").forEach((b) => b.onclick = () => bump(b.dataset.inc, 1));
   root.querySelectorAll("[data-dec]").forEach((b) => b.onclick = () => bump(b.dataset.dec, -1));
-  root.querySelectorAll("[data-toggle]").forEach((b) => b.onclick = () => { Progress.set(b.dataset.toggle, !s[b.dataset.toggle]); if (b.dataset.toggle === "sound" && !s.sound) Sound.allOff(); Router.refresh(); });
+  root.querySelectorAll("[data-toggle]").forEach((b) => b.onclick = () => { Progress.set(b.dataset.toggle, !s[b.dataset.toggle]); if (b.dataset.toggle === "sound" && !s.sound) Sound.allOff(); if (b.dataset.toggle === "piano_voice") Input.setVoice(0); Router.refresh(); });
   root.querySelectorAll("[data-seg]").forEach((b) => b.onclick = () => {
     Progress.set(b.dataset.seg, b.dataset.v);
     if (b.dataset.seg === "theme") applyTheme(); else Router.refresh();
@@ -332,6 +334,7 @@ Screens.settings = (root) => {
   const on = (sel, f) => { const el = root.querySelector(sel); if (el) el.onclick = f; };
   on("[data-ble]", () => Leds.connectBle());
   on("[data-usb]", () => Leds.connectUsb());
+  on("[data-midi]", () => Input.initMidi(true));
   on("[data-disc]", () => Leds.disconnect());
   on("[data-ledfx]", ledFxModal);
   on("[data-mictest]", () => (Input.micOn ? Input.stopMic() : Input.startMic()));

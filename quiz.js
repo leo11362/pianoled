@@ -129,6 +129,7 @@ class Quiz {
   // ------------------------------------------------------------ affichage
   mount(root) {
     this.root = root;
+    Input.setVoice(0);
     Input.listeners.add(this.onNote);
     this.onResize = () => this.drawStaff();
     window.addEventListener("resize", this.onResize);

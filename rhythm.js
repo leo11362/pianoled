@@ -86,6 +86,7 @@ class Rhythm {
   // ------------------------------------------------------------ affichage
   mount(root) {
     this.root = root;
+    Input.setVoice(0);
     Input.listeners.add(this.onNote);
     this.onResize = () => this.draw();
     window.addEventListener("resize", this.onResize);
