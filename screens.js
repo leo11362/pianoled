@@ -499,7 +499,7 @@ Screens.settings = (root) => {
 const KEY_CENTER = [0.5, 0.92, 1.5, 2.08, 2.5, 3.5, 3.88, 4.5, 5.0, 5.5, 6.12, 6.5];
 const keyCenter = (n) => Math.floor(n / 12) * 7 + KEY_CENTER[n % 12];
 const LED_DEFAULT = { mode: 1, color: "#00ffff", brightness: 100, fade_ms: 300, idle: true,
-  cal: { first_led: 0, last_led: 143, low_note: 36, high_note: 96, white_width: 2, black_width: 1 } };
+  cal: { first_led: 116, last_led: 0, low_note: 36, high_note: 96, white_width: 2, black_width: 1 } };   // = calibrage fait sur PC
 
 function ledCfg() {
   const c = Progress.data.leds || {};
