@@ -381,7 +381,7 @@ const Input = {
         const [st, n, v] = e.data, type = st & 0xf0;
         if (type === 0x90 && v > 0) this.emit(n, v, true, "midi");
         else if (type === 0x80 || type === 0x90) this.emit(n, 0, false, "midi");
-        else if (type === 0xb0 && (n === 64 || n === 123)) Leds.send([[0xb0, n, v]]);
+        else if (type === 0xb0 && (n === 64 || n === 123) && !(n === 64 && this.ledsNoPedal)) Leds.send([[0xb0, n, v]]);
         if (this.localOff && this.midiOut && type >= 0x80 && type <= 0xe0) {     // écho avec le son du morceau
           try { this.midiOut.send([type | ECHO_CH, n, v === undefined ? 0 : v].slice(0, e.data.length)); } catch (err) { /* rien */ }
         }

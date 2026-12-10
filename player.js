@@ -16,6 +16,8 @@ function shade(hex, f) {      // assombrit (f < 1) ou éclaircit (f > 1) une cou
   return `rgb(${out.map((v) => clamp(v, 0, 255)).join(",")})`;
 }
 
+const REPEAT_GAP_S = 0.35;   // même touche rejouée moins de 0,35 s après la précédente = note répétée
+
 class Player {
   constructor(song, steps, stepIdx = 0, { lesson = null, free = false, exIndex = null } = {}) {
     this.song = song; this.steps = steps; this.stepIdx = stepIdx; this.lesson = lesson; this.free = free; this.exIndex = exIndex;
@@ -33,6 +35,15 @@ class Player {
     this.pending = new Map(); this.pendingStarts = new Set(); this.passedGroups = new Set();
     this.pressed = new Set(); this.pressTime = {}; this.flash = {};
     this.particles = []; this.sentHints = {}; this.phases = new Map();
+    this.pressT = {}; this.phaseStart = new Map(); this.ledFreed = {};
+    // notes répétées (même touche juste après la précédente) : la LED clignote tant qu'on n'a pas rejoué
+    this.repeats = new Set();
+    const lastEnd = {};
+    for (const n of this.notes) {
+      const k = n.note + "/" + n.hand;
+      if (n.start - (lastEnd[k] ?? -9) <= REPEAT_GAP_S) this.repeats.add(n.note + "@" + n.start);
+      lastEnd[k] = Math.max(n.end, lastEnd[k] ?? -9);
+    }
     this.result = null; this.t = -LEADIN_S; this.playing = false;
     this.onNote = this.onNote.bind(this);
     this.applyStep();
@@ -172,6 +183,8 @@ class Player {
     }
     this.pressed.add(note);
     this.pressTime[note] = now;
+    this.pressT[note] = this.t;
+    delete this.ledFreed[note];
     if (this.result || !this.playing || this.mode === "listen" || this.t < -0.5) return;
     if (this.mode === "wait") {
       if (this.pending.has(note)) {
@@ -219,6 +232,7 @@ class Player {
   // ================================================================ LEDs
   computePhases() {
     const out = new Map();
+    this.phaseStart = new Map();
     if (this.result || !this.notes.length) return out;
     const { red_s, orange_s } = Progress.settings;
     const win = this.window(red_s * this.tempo);
@@ -237,7 +251,7 @@ class Player {
       if ((n.start <= this.t && this.t < n.end) || (this.pending.has(n.note) && !this.pending.get(n.note))) phase = PHASE_GREEN;
       else if (this.t < n.start) phase = (n.start - this.t) / this.tempo <= orange_s ? PHASE_ORANGE : PHASE_RED;
       else continue;
-      if (phase > (out.get(n.note) || [0])[0]) out.set(n.note, [phase, n.hand]);
+      if (phase > (out.get(n.note) || [0])[0]) { out.set(n.note, [phase, n.hand]); this.phaseStart.set(n.note, n.start); }
     }
     return out;
   }
@@ -245,10 +259,21 @@ class Player {
     if (this.linkState !== Leds.connected) { this.linkState = Leds.connected; this.sentHints = {}; }
     this.phases = this.computePhases();
     const want = {};
-    this.phases.forEach(([phase, hand], note) => { want[note] = hand | (phase << 2); });
+    const blinkOff = Math.floor(performance.now() / 200) % 2 === 1;
+    this.phases.forEach(([phase, hand], note) => {
+      const start = this.phaseStart.get(note);
+      const repeat = this.repeats.has(note + "@" + start) && (this.pressT[note] ?? -99) < start - 0.25 * this.tempo;
+      want[note] = repeat && blinkOff ? 0 : hand | (phase << 2);
+    });
     const keys = new Set([...Object.keys(this.sentHints), ...Object.keys(want)]);
     const packets = [];
     keys.forEach((k) => { if ((this.sentHints[k] || 0) !== (want[k] || 0)) packets.push([HINT, +k, want[k] || 0]); });
+    // touche encore tenue depuis la note d'avant alors qu'une nouvelle arrive : on l'éteint côté LEDs
+    this.pressed.forEach((note) => {
+      const start = this.phaseStart.get(note);
+      if (start === undefined || this.ledFreed[note] === start) return;
+      if (start > (this.pressT[note] ?? start) + 0.2 * this.tempo) { packets.push([NOTE_OFF, note, 0]); this.ledFreed[note] = start; }
+    });
     if (packets.length) Leds.send(packets);
     this.sentHints = want;
   }
@@ -271,6 +296,8 @@ class Player {
   mount(root) {
     this.root = root;
     Input.voiceForSong(this.song.key);
+    Input.ledsNoPedal = true;                       // pas de pédale ni de fondu sur les LEDs pendant un morceau
+    Leds.send([[0xe3, 0, 0], [0xb0, 64, 0]]);
     root.innerHTML = `<div class="p-head"><div class="p-row" data-head></div>
         <div class="seek" data-seek><div class="track"></div><div class="loopz hidden"></div><div class="fill"></div><div class="knob"></div>
         <div class="times"><span data-t0>0:00</span><span>${fmtTime(this.songEnd)}</span></div></div></div>
@@ -305,7 +332,8 @@ class Player {
     Input.listeners.delete(this.onNote);
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("themechange", this.onTheme);
-    Leds.send([[HINT_CLEAR, 0, 0]]);
+    Input.ledsNoPedal = false;
+    Leds.send([[HINT_CLEAR, 0, 0], [0xe3, Math.min(127, Math.round(((Progress.data.leds || {}).fade_ms ?? 300) / 20)), 0]]);
     this.sentHints = {};
     Sound.allOff();
     Progress.save();
