@@ -323,6 +323,7 @@ const SONG_CAT = {
   row: "kids", birthday: "kids", yankee: "world", saints: "world", susanna: "world", marseillaise: "world", auld: "world",
   grace: "world", greensleeves: "world", korobeiniki: "world", scarborough: "world", cucaracha: "world", sakura: "world",
   jingle: "noel", wish: "noel", silent: "noel", carol: "noel", deck: "noel", joy: "noel",
+  wenceslas: "noel", adeste: "noel", hark: "noel", itsy: "kids", weasel: "kids", camptown: "world", clementine: "world",
 };
 const songCat = (k) => SONG_CAT[k] || "classic";
 function songMatches(s) {
