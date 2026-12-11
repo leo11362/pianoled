@@ -344,7 +344,7 @@ const Leds = {
 
 // Sons General MIDI choisis pour certains morceaux (piano à queue sinon), comme dans l'appli PC
 const ECHO_CH = 4;
-const SONG_VOICE = { wenceslas: 19, adeste: 19, hark: 19, itsy: 10, clementine: 24, camptown: 24, weasel: 73, wedding: 19, grace: 19, silent: 19, greensleeves: 24, pachelbel: 48, morning: 73,
+const SONG_VOICE = { alouette: 73, bingo: 10, oldman: 10, michael: 24, bonnie: 24, aura_lee: 24, god_save: 56, sapin: 10, god_rest: 19, kings: 19, tell: 56, danube: 48, jesu: 19, wenceslas: 19, adeste: 19, hark: 19, itsy: 10, clementine: 24, camptown: 24, weasel: 73, wedding: 19, grace: 19, silent: 19, greensleeves: 24, pachelbel: 48, morning: 73,
   marseillaise: 56, saints: 56, yankee: 73, twinkle: 10, jingle: 10, menuet: 6, carol: 10,
   toccata: 19, joy: 10, deck: 10, lac_cygnes: 48, nouveau_monde: 48, nachtmusik: 48, symph40: 48, surprise: 48,
   printemps: 48, cinquieme: 48, cucaracha: 56, sakura: 73, scarborough: 24, habanera: 48 };

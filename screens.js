@@ -319,6 +319,8 @@ let libraryTab = "songs";
 const libFilter = { q: "", level: 0, cat: "all" };
 const CATEGORIES = [["all", "Tout"], ["kids", "Comptines"], ["classic", "Classique"], ["noel", "Noël"], ["world", "Monde & folk"]];
 const SONG_CAT = {
+  alouette: "kids", bingo: "kids", oldman: "kids", michael: "world", bonnie: "world", aura_lee: "world", god_save: "world",
+  sapin: "noel", god_rest: "noel", kings: "noel",
   clair: "kids", jacques: "kids", twinkle: "kids", marie: "kids", buns: "kids", macdo: "kids", london: "kids", lightly: "kids",
   row: "kids", birthday: "kids", yankee: "world", saints: "world", susanna: "world", marseillaise: "world", auld: "world",
   grace: "world", greensleeves: "world", korobeiniki: "world", scarborough: "world", cucaracha: "world", sakura: "world",
